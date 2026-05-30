@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Portal — CRM Canvas</title>
+<link rel="stylesheet" href="../../shared/css/shared.css">
+<style>
+  :root { --accent: #8b5cf6; --accent-dim: rgba(139,92,246,0.15); }
+</style>
+</head>
+<body>
+
+<div id="login-screen" class="login-screen">
+  <div class="login-card">
+    <div class="login-logo">CRM<span>Canvas</span></div>
+    <div class="login-tagline">⚙️ Admin Portal — Full System Access</div>
+    <label class="login-label">Administrator</label>
+    <select class="login-select" id="username">
+      <option value="admin_alex">Alex Morgan — System Administrator</option>
+    </select>
+    <label class="login-label">Password</label>
+    <input class="login-input" id="password" type="password" value="demo" placeholder="Enter password">
+    <p class="login-hint">Demo password: <strong>demo</strong></p>
+    <button class="btn-login" onclick="doLogin()">Sign In to Admin Portal</button>
+    <div class="login-error" id="login-error"></div>
+  </div>
+</div>
+
+<div id="app">
+  <div class="topbar">
+    <button class="btn-menu" id="btn-menu" aria-label="Open tickets">☰</button>
+    <div class="topbar-logo">CRM<span>Canvas</span></div>
+    <div class="topbar-role">Admin</div>
+    <div class="topbar-spacer"></div>
+    <div class="topbar-presence">
+      <span id="presence-label">Only you</span>
+      <div class="presence-avatars" id="presence-avatars"></div>
+    </div>
+    <div class="topbar-user">
+      <div class="my-avatar" id="my-avatar"></div>
+      <span class="topbar-user-name" id="user-name"></span>
+      <button class="btn-logout" onclick="canvas.logout()">Sign Out</button>
+    </div>
+  </div>
+
+  <div class="main-layout">
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-header-text">
+          <h2>All Tickets</h2>
+          <p>Full admin access</p>
+        </div>
+        <button class="btn-sidebar-close" id="btn-close-sidebar" aria-label="Close">✕</button>
+      </div>
+      <div class="ticket-list" id="ticket-list"></div>
+    </div>
+
+    <div class="canvas-area" id="canvas-area">
+      <div class="empty-state">
+        <div class="empty-state-icon">⚙️</div>
+        <h3>Admin Overview</h3>
+        <p>Select any ticket to view and edit all fields with full admin access</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<script src="../../shared/crm-canvas.js"></script>
+<script>
+const canvas = new CRMCanvas('admin', '#8b5cf6', 'rgba(139,92,246,0.15)');
+
+// ── Sidebar mobile toggle ──────────────────────────────
+const sidebar  = document.getElementById('sidebar');
+const backdrop = document.getElementById('sidebar-backdrop');
+const btnMenu  = document.getElementById('btn-menu');
+const btnClose = document.getElementById('btn-close-sidebar');
+
+function openSidebar()  { sidebar.classList.add('open'); backdrop.classList.add('visible'); }
+function closeSidebar() { sidebar.classList.remove('open'); backdrop.classList.remove('visible'); }
+
+btnMenu.addEventListener('click', openSidebar);
+btnClose.addEventListener('click', closeSidebar);
+backdrop.addEventListener('click', closeSidebar);
+
+async function doLogin() {
+  const username = document.getElementById('username').value;
+  const password = document.getElementById('password').value;
+  try {
+    const agent = await canvas.login(username, password);
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('app').classList.add('visible');
+    document.getElementById('user-name').textContent = agent.name;
+    const av = document.getElementById('my-avatar');
+    av.textContent = agent.avatar;
+    av.style.cssText = `background:${agent.color}20;color:${agent.color};width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid ${agent.color};flex-shrink:0;`;
+    await loadTicketList();
+  } catch(e) {
+    document.getElementById('login-error').textContent = e.message;
+  }
+}
+
+async function loadTicketList() {
+  const tickets = await canvas.loadTickets();
+  const list = document.getElementById('ticket-list');
+  list.innerHTML = tickets.map(t => `
+    <div class="ticket-item" onclick="openTicket('${t.id}')" id="ti-${t.id}">
+      <div class="ticket-item-top">
+        <span class="ticket-id">#${t.id}</span>
+        ${statusBadge(t.status)}
+      </div>
+      <div class="ticket-customer">${t.customer}</div>
+      <div class="ticket-subject">${t.subject}</div>
+    </div>`).join('');
+}
+
+async function openTicket(ticketId) {
+  document.querySelectorAll('.ticket-item').forEach(el => el.classList.remove('active'));
+  document.getElementById(`ti-${ticketId}`)?.classList.add('active');
+  closeSidebar();
+  const ticket = await canvas.loadTicket(ticketId);
+  canvas.joinTicketRoom(ticketId);
+  renderCanvas(ticket);
+}
+
+function renderCanvas(ticket) {
+  const area = document.getElementById('canvas-area');
+  area.innerHTML = `
+    <div class="live-banner">
+      <div class="live-dot"></div>
+      Admin Live Canvas · ${ticket.id} · Full read/write on all fields
+    </div>
+
+    <div class="canvas-card">
+      <div class="card-header">
+        <h3>📋 Ticket Overview</h3>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <span id="live-status-badge">${statusBadge(ticket.status)}</span>
+          ${priorityBadge(ticket.priority)}
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="grid-2">
+          <div class="field-group">
+            <div class="field-label" data-field-label="customer">Customer</div>
+            <input class="field-input" id="f-customer" data-field="customer" value="${ticket.customer}">
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="contact">Contact</div>
+            <input class="field-input" id="f-contact" data-field="contact" value="${ticket.contact}">
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="email">Email</div>
+            <input class="field-input" id="f-email" data-field="email" value="${ticket.email}" style="word-break:break-all">
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="phone">Phone</div>
+            <input class="field-input" id="f-phone" data-field="phone" value="${ticket.phone}">
+          </div>
+        </div>
+        <div class="field-group">
+          <div class="field-label" data-field-label="subject">Subject</div>
+          <input class="field-input" id="f-subject" data-field="subject" value="${ticket.subject}">
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-card">
+      <div class="card-header">
+        <h3>🔧 Service &amp; 💰 Sales Controls</h3>
+        <span style="font-size:11px;color:var(--text-muted)">Admin edits all fields</span>
+      </div>
+      <div class="card-body">
+        <div class="grid-3">
+          <div class="field-group">
+            <div class="field-label" data-field-label="status">Status</div>
+            <select class="field-select" id="f-status" data-field="status">
+              <option ${ticket.status==='Open'?'selected':''}>Open</option>
+              <option ${ticket.status==='In Progress'?'selected':''}>In Progress</option>
+              <option ${ticket.status==='Resolved'?'selected':''}>Resolved</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="priority">Priority</div>
+            <select class="field-select" id="f-priority" data-field="priority">
+              <option ${ticket.priority==='High'?'selected':''}>High</option>
+              <option ${ticket.priority==='Medium'?'selected':''}>Medium</option>
+              <option ${ticket.priority==='Low'?'selected':''}>Low</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="category">Category</div>
+            <input class="field-input" id="f-category" data-field="category" value="${ticket.category}">
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="opportunityStage">Opp. Stage</div>
+            <select class="field-select" id="f-opportunityStage" data-field="opportunityStage">
+              <option ${ticket.opportunityStage==='Prospecting'?'selected':''}>Prospecting</option>
+              <option ${ticket.opportunityStage==='Qualification'?'selected':''}>Qualification</option>
+              <option ${ticket.opportunityStage==='Proposal'?'selected':''}>Proposal</option>
+              <option ${ticket.opportunityStage==='Negotiation'?'selected':''}>Negotiation</option>
+              <option ${ticket.opportunityStage==='Closed Won'?'selected':''}>Closed Won</option>
+              <option ${ticket.opportunityStage==='Closed Lost'?'selected':''}>Closed Lost</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-field-label="opportunityValue">Deal Value</div>
+            <input class="field-input" id="f-opportunityValue" data-field="opportunityValue"
+              value="${ticket.opportunityValue||''}">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-card">
+      <div class="card-header"><h3>📝 All Notes</h3></div>
+      <div class="card-body">
+        <div class="field-group">
+          <div class="field-label" data-field-label="notes">Shared Notes</div>
+          <textarea class="field-textarea" id="f-notes" style="min-height:100px"
+            data-field="notes">${ticket.notes||''}</textarea>
+        </div>
+        <div class="field-group">
+          <div class="field-label" data-field-label="internalNotes">🔒 Internal Service Notes</div>
+          <textarea class="field-textarea" id="f-internalNotes"
+            data-field="internalNotes" placeholder="Internal notes...">${ticket.internalNotes||''}</textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-card">
+      <div class="card-header"><h3>💬 Interaction History</h3></div>
+      <div class="card-body">
+        <div class="interaction-list">
+          ${(ticket.interactions||[]).map(i => `
+            <div class="interaction-item">
+              <div class="interaction-icon">${interactionIcon(i.type)}</div>
+              <div>
+                <div style="font-weight:600;font-size:13px">${i.agent}</div>
+                <div class="interaction-meta">${i.date} · ${i.type}</div>
+                <div class="interaction-note">${i.note}</div>
+              </div>
+            </div>`).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+
+  ['customer','contact','email','phone','subject','status','priority','category',
+   'opportunityStage','opportunityValue','notes','internalNotes'].forEach(f => {
+    const el = document.getElementById(`f-${f}`);
+    if (el) canvas.bindField(el, f);
+  });
+
+  area.scrollTo({ top: 0 });
+}
+</script>
+</body>
+</html>
